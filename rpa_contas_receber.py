@@ -279,8 +279,10 @@ class Parada(Exception):
 
 def checar_parada():
     """ESC pressionado a qualquer momento = parar o robo."""
-    if win32api.GetAsyncKeyState(win32con.VK_ESCAPE) & 0x8001:
-        raise Parada()
+    # so 0x8000 (tecla apertada AGORA): o bit 0x0001 ("apertou desde a ultima vez") tambem
+    # acende com ESC vindo de outro programa / do acesso remoto e parava o robo a toa (17/11)
+    if win32api.GetAsyncKeyState(win32con.VK_ESCAPE) & 0x8000:
+        raise Parada("ESC apertado")
 
 
 def esperar(seg):
@@ -581,7 +583,7 @@ class TelaErrada(Exception):
     pass
 
 
-def texto_na_mensagem(ref, regiao, tolerancia=40):
+def texto_na_mensagem(ref, regiao, tolerancia=70):  # 40 falhou em 17/11 (diferenca 44); outra msg fica em ~240
     """Procura a imagem ref na regiao aceitando pequena diferenca de cor (o acesso
     remoto muda alguns tons, e a busca exata do pyscreeze falha)."""
     import numpy as np
@@ -835,8 +837,9 @@ def main():
         try:
             arq = lancar(ped, salvar=(modo != "teste"),
                          itens_feitos=itens_feitos if ped["linha"] == linha_retomar else 0)
-        except (pyautogui.FailSafeException, Parada):
-            print("\nPARADO pelo usuario (ESC / mouse no canto). Confira o Fortes: o documento "
+        except (pyautogui.FailSafeException, Parada) as e:
+            motivo = "ESC apertado" if isinstance(e, Parada) else "mouse no canto superior esquerdo"
+            print(f"\nPARADO pelo usuario ({motivo}). Confira o Fortes: o documento "
                   "ficou aberto sem gravar - cancele ou termine a mao.")
             return
         except TelaErrada as e:
