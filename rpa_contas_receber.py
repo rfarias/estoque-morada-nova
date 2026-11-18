@@ -84,6 +84,19 @@ PAINEL_BASE = {
 }
 REGIAO_OK_BAIXO = None  # regiao do icone do botao Novo/Ok do painel de baixo
 
+# Outras telas (ex.: 1366x768): os campos da esquerda ficam no mesmo lugar, os botoes da
+# direita andam junto com a borda direita (DX) e o painel de baixo e achado pelas abas.
+LARGURA, ALTURA = pyautogui.size()
+DX = LARGURA - 1920
+for _nome in ("novo_documento", "ok_documento"):
+    P[_nome] = (P[_nome][0] + DX, P[_nome][1])
+for _nome in ("novo_baixo", "ok_baixo"):
+    PAINEL_BASE[_nome] = (PAINEL_BASE[_nome][0] + DX, PAINEL_BASE[_nome][1])
+# Tela baixa: o formulario do item nao cabe (CFOP, STA, STB, Unidade, Quantidade e Valor
+# ficam escondidos), entao esses campos sao preenchidos andando com Tab em vez de clicar.
+# Para testar o modo teclado na tela grande: set RPA_TECLADO=1 antes de rodar.
+MODO_TECLADO = ALTURA < 1000 or os.environ.get("RPA_TECLADO") == "1"
+
 PASTA = os.path.dirname(os.path.abspath(__file__))
 PASTA_PRINTS = os.path.join(PASTA, "prints_rpa")
 REF_ABAS = os.path.join(PASTA, "ref_abas.png")
@@ -100,7 +113,7 @@ def ajustar_painel():
     global REGIAO_OK_BAIXO
     import pyscreeze
     try:
-        achou = pyscreeze.locateOnScreen(REF_ABAS, region=(0, 300, 700, 600))
+        achou = pyscreeze.locateOnScreen(REF_ABAS, region=(0, 300, 700, min(600, ALTURA - 300)))
     except pyscreeze.ImageNotFoundException:
         achou = None
     if achou is None:
@@ -108,7 +121,7 @@ def ajustar_painel():
     dy = achou.top - REF_ABAS_TOPO
     for nome, (x, y) in PAINEL_BASE.items():
         P[nome] = (x, y + dy)
-    REGIAO_OK_BAIXO = (1733, 525 + dy, 16, 14)
+    REGIAO_OK_BAIXO = (1733 + DX, 525 + dy, 16, 14)
     acao(f"painel de baixo encontrado (deslocamento {dy:+d} px)")
 
 pyautogui.FAILSAFE = True
@@ -239,6 +252,7 @@ def apagar_j(ws, linha):
 
 # ----------------------------------------------------------------- ACOES NO FORTES
 FORTES_PID = None
+FORTES_HWND = None  # janela principal do Fortes (pode estar sem titulo)
 
 
 def ativar_fortes():
@@ -246,9 +260,23 @@ def ativar_fortes():
     win32gui.EnumWindows(lambda h, _: alvo.append(h) if "Fortes AG" in win32gui.GetWindowText(h)
                          and win32gui.IsWindowVisible(h) else None, None)
     if not alvo:
+        # as vezes o acesso remoto abre a janela do Fortes sem titulo (so " (Remoto)", 18/11):
+        # vale a janela sem titulo do acesso remoto que ocupa quase a tela toda
+        def sem_titulo_grande(h, _):
+            if not win32gui.IsWindowVisible(h):
+                return
+            t = win32gui.GetWindowText(h)
+            if "(Remoto)" not in t or t.replace("(Remoto)", "").strip():
+                return
+            l, tp, r, b = win32gui.GetWindowRect(h)
+            if (r - l) >= LARGURA * 0.9 and (b - tp) >= ALTURA * 0.85:
+                alvo.append(h)
+        win32gui.EnumWindows(sem_titulo_grande, None)
+    if not alvo:
         raise SystemExit("Janela do Fortes AG nao encontrada. Abra o Fortes pelo acesso remoto.")
     h = alvo[0]
-    global FORTES_PID
+    global FORTES_PID, FORTES_HWND
+    FORTES_HWND = h
     FORTES_PID = pid_da_janela(h)
     win32gui.ShowWindow(h, win32con.SW_MAXIMIZE)
     # ATENCAO: nao apertar Alt aqui - no Fortes o Alt abre o menu principal.
@@ -264,7 +292,7 @@ def ativar_fortes():
         if frente and frente != h:
             win32gui.ShowWindow(frente, win32con.SW_MINIMIZE)
             time.sleep(1.0)
-        x, y = 958, 19  # barra de titulo "CARNEIRO IND E COM LTDA"
+        x, y = LARGURA // 2, 19  # barra de titulo "CARNEIRO IND E COM LTDA"
         if pid_da_janela(win32gui.WindowFromPoint((x, y))) == FORTES_PID:
             pyautogui.click(x, y)
             time.sleep(1.0)
@@ -297,7 +325,8 @@ def pid_da_janela(h):
 
 
 def fortes_na_frente():
-    return "Fortes AG" in win32gui.GetWindowText(win32gui.GetForegroundWindow())
+    h = win32gui.GetForegroundWindow()
+    return h == FORTES_HWND or "Fortes AG" in win32gui.GetWindowText(h)
 
 
 def janela_passageira(h):
@@ -313,18 +342,37 @@ def janela_passageira(h):
     return (r - l) * (b - t) < 600 * 300
 
 
+def tirar_autosky_da_frente():
+    """A lista de aplicativos do acesso remoto (Auto.Sky Platform) as vezes pula na frente
+    do Fortes (18/11): minimiza ela e devolve o foco ao Fortes. True se fez isso."""
+    h = win32gui.GetForegroundWindow()
+    if "Auto.Sky" not in win32gui.GetWindowText(h) or not FORTES_HWND:
+        return False
+    print("[Auto.Sky na frente -> minimizei] ", end="", flush=True)
+    win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+    time.sleep(1.0)
+    try:
+        win32gui.SetForegroundWindow(FORTES_HWND)
+    except Exception:
+        pass
+    time.sleep(1.0)
+    return True
+
+
 def fortes_ok():
     """Fortes na frente, ou so uma dica passageira do Fortes por cima."""
+    tirar_autosky_da_frente()
     h = win32gui.GetForegroundWindow()
-    return "Fortes AG" in win32gui.GetWindowText(h) or janela_passageira(h)
+    return h == FORTES_HWND or "Fortes AG" in win32gui.GetWindowText(h) or janela_passageira(h)
 
 
 def mensagem_do_fortes():
     """Retorna o titulo se a janela da frente for uma mensagem do Fortes com titulo
     (ex.: 'Informação (Remoto)'); senao None."""
+    tirar_autosky_da_frente()
     h = win32gui.GetForegroundWindow()
     titulo = win32gui.GetWindowText(h)
-    if "Fortes AG" in titulo or not FORTES_PID or pid_da_janela(h) != FORTES_PID:
+    if h == FORTES_HWND or "Fortes AG" in titulo or not FORTES_PID or pid_da_janela(h) != FORTES_PID:
         return None
     if not titulo.replace("(Remoto)", "").strip():
         return None
@@ -347,6 +395,12 @@ def confirmar_mensagem(tentativas=6, espera_max=0.0):
                 return
             if n >= tentativas and time.time() >= fim:
                 return
+            continue
+        if "Confirmação" in tit:
+            # pergunta 'recalcular tributos retidos?' que chegou atrasada (18/11): responde Nao
+            print(f"[confirmacao atrasada -> Nao] ", end="", flush=True)
+            responder_nao('confirmacao atrasada', espera_max=2.0)
+            respondeu = True
             continue
         if "Informação" not in tit:
             raise TelaErrada(f"Apareceu a janela '{tit}' e nao sei o que responder - parei.")
@@ -500,7 +554,7 @@ def print_tela(ped):
 def em_inclusao():
     """True se o documento esta aberto em inclusao: o botao do canto superior direito
     vira 'Ok (F9)' com o icone de check verde (na lista ele e 'Novo (F2)', azul/branco)."""
-    return tem_verde((1830, 126, 16, 14))
+    return tem_verde((1830 + DX, 126, 16, 14))
 
 
 def subform_aberto():
@@ -602,6 +656,25 @@ def texto_na_mensagem(ref, regiao, tolerancia=70):  # 40 falhou em 17/11 (difere
     return False
 
 
+def achar_imagem(ref, regiao, tolerancia=40):
+    """Como texto_na_mensagem, mas devolve o canto (x, y) na tela onde achou a imagem, ou None.
+    Filtra pelo pixel mais escuro da imagem (o canto e cinza igual ao fundo e daria lento)."""
+    import numpy as np
+    from PIL import Image
+    tela = np.asarray(pyautogui.screenshot(region=regiao).convert("RGB"), dtype=np.int16)
+    alvo = np.asarray(Image.open(ref).convert("RGB"), dtype=np.int16)
+    h, w = alvo.shape[:2]
+    H, W = tela.shape[:2]
+    if h > H or w > W:
+        return None
+    py, px = np.unravel_index(alvo.sum(axis=2).argmin(), (h, w))
+    cand = np.abs(tela[py:py + H - h + 1, px:px + W - w + 1] - alvo[py, px]).max(axis=2) <= tolerancia
+    for y, x in zip(*np.nonzero(cand)):
+        if np.abs(tela[y:y + h, x:x + w] - alvo).max() <= tolerancia:
+            return regiao[0] + int(x), regiao[1] + int(y)
+    return None
+
+
 def campo_st_da_mensagem():
     """Olha o texto da mensagem 'Atencao!' na frente: devolve item_sta / item_stb, ou None
     se for qualquer outra mensagem. O texto do STB nunca foi visto: vale o inicio 'Campo "ST'."""
@@ -670,6 +743,94 @@ def tratar_st_em_branco():
     raise TelaErrada("O Fortes continuou reclamando de STA/STB depois de preencher.")
 
 
+# Ordem do Tab no formulario do item, depois do codigo (visto em 18/11/2026):
+# Complemento -> CFOP -> STA -> STB -> ST IPI -> ST COFINS -> ST PIS -> Unidade
+# -> [ICMS, so quando habilitado] -> Frete -> Quantidade -> Valor
+# O Ctrl+C NAO funciona no acesso remoto, entao nao da para ler os campos: o Tab so
+# atravessa o bloco CFOP/STA/STB (respondendo os avisos) ate a Unidade; ai o formulario
+# rolou e a linha Unidade/Quantidade/Valor aparece - o robo acha os titulos dessa linha
+# (ref_linha_unidade.png) e clica nos campos.
+ORDEM_TAB_ITEM = ["complemento", "cfop", "sta", "stb", "st_ipi", "st_cofins", "st_pis", "unidade"]
+REF_LINHA_UNIDADE = os.path.join(PASTA, "ref_linha_unidade.png")  # canto em (20, 764) na tela 1920x1080
+LINHA_UNIDADE_CAMPOS = {"item_unidade": (18, 29), "item_qtd": (282, 29), "item_valor": (373, 29)}
+
+
+def sobrescrever(texto):
+    """Apaga o campo onde o cursor esta e digita o texto (sem clicar)."""
+    tecla("end")
+    tecla("backspace", 12)
+    tecla("delete", 12)
+    digitar(texto)
+
+
+def tab_teclado(onde):
+    """Aperta Tab e, se o Fortes reclamar, responde e corrige o campo (o cursor volta
+    para o campo da reclamacao). Devolve None (seguiu para o proximo campo) ou o nome
+    do campo onde o cursor ficou."""
+    tecla("tab", permitir_mensagem=True)
+    tit = aguardar_mensagem(2.0)
+    if tit is None:
+        esperar(PAUSA)
+        return None
+    campo = campo_st_da_mensagem() if "Atenção" in tit else None
+    if campo is None:
+        raise TelaErrada(f"Apareceu a janela '{tit}' depois do Tab em {onde} e nao sei o que responder - parei.")
+    pyautogui.press("enter")
+    esperar(PAUSA)
+    if mensagem_do_fortes() is not None:
+        raise TelaErrada(f"Apertei Ok mas a mensagem continuou aberta (Tab em {onde}).")
+    if campo == "item_cfop":
+        print(f"[CFOP nao cadastrado -> {CFOP_NAO_CADASTRADO}] ", end="", flush=True)
+        sobrescrever(CFOP_NAO_CADASTRADO)
+        return "cfop"
+    nome = "sta" if campo == "item_sta" else "stb"
+    print(f"[{nome.upper()} em branco -> {VALORES_ST[campo]}] ", end="", flush=True)
+    sobrescrever(VALORES_ST[campo])
+    return nome
+
+
+def achar_linha_unidade():
+    """Acha os titulos 'Unidade: ICMS: IPI: Frete: Quantidade: Valor:' e acerta as
+    posicoes de Unidade, Quantidade e Valor."""
+    topo = P["item_codigo"][1] - 20
+    regiao = (0, topo, 700, ALTURA - topo - 40)
+    for _ in range(15):  # o acesso remoto demora a redesenhar depois de rolar
+        achou = achar_imagem(REF_LINHA_UNIDADE, regiao)
+        if achou:
+            for nome, (dx, dy) in LINHA_UNIDADE_CAMPOS.items():
+                P[nome] = (achou[0] + dx, achou[1] + dy)
+            acao(f"linha Unidade/Quantidade/Valor achada em {achou}")
+            if P["item_valor"][1] > ALTURA - 45:
+                raise TelaErrada("A linha Unidade/Quantidade/Valor ficou cortada no pe da tela.")
+            return
+        esperar(0.2)
+    raise TelaErrada("Andei com Tab ate a Unidade mas nao achei a linha Unidade/Quantidade/Valor na tela.")
+
+
+def preencher_item_teclado(it):
+    """Formulario do item numa tela baixa (ver ORDEM_TAB_ITEM)."""
+    preencher("item_codigo", it["codigo"], espera=PAUSA_LOOKUP, verificar=False)  # termina com Tab -> Complemento
+    i, cfop_trocado, avisos = 0, False, 0
+    while ORDEM_TAB_ITEM[i] != "unidade":
+        acao(f"[teclado] sai do campo {ORDEM_TAB_ITEM[i]}")
+        volta = tab_teclado(ORDEM_TAB_ITEM[i])
+        if volta:
+            avisos += 1
+            if avisos > 4:
+                raise TelaErrada("O Fortes continuou reclamando de STA/STB/CFOP depois de preencher.")
+            if volta == "cfop":
+                if cfop_trocado:
+                    raise TelaErrada(f"O Fortes continuou dizendo 'Nao cadastrado' depois do CFOP {CFOP_NAO_CADASTRADO}.")
+                cfop_trocado = True
+            i = ORDEM_TAB_ITEM.index(volta)
+        else:
+            i += 1
+    achar_linha_unidade()
+    preencher("item_unidade", it["unidade"], verificar=False)
+    preencher("item_qtd", br(it["qtd"], 0) if it["qtd"].is_integer() else br(it["qtd"]), verificar=False)
+    preencher("item_valor", br(it["preco"]), verificar=False)
+
+
 def abrir_e_preencher_cabecalho(ped):
     # Novo documento: precisa estar na LISTA de Contas a Receber - Documentos
     if em_inclusao():
@@ -708,6 +869,10 @@ def lancar(ped, salvar=True, itens_feitos=0):
     clicar("aba_itens", PAUSA_TELA / 2)
     for it in ped["itens"][itens_feitos:]:
         abrir_subform()
+        if MODO_TECLADO:
+            preencher_item_teclado(it)
+            fechar_subform(recalcular=True)
+            continue
         preencher("item_codigo", it["codigo"], espera=PAUSA_LOOKUP)
         tratar_st_em_branco()
         preencher("item_unidade", it["unidade"])
@@ -747,7 +912,7 @@ def gravar_documento():
         raise TelaErrada("Depois do Ok nao apareceu a pergunta 'gerar nota fiscal?' - confira o Fortes.")
     for _ in range(150):  # espera ate 30 s o documento fechar e voltar para a lista
         esperar(0.2)
-        if not em_inclusao() and fortes_na_frente():
+        if not em_inclusao() and fortes_ok():  # fortes_ok: aceita a janelinha sem titulo do acesso remoto (18/11)
             acao("documento gravado (voltou para a lista)")
             return
     frente = win32gui.GetWindowText(win32gui.GetForegroundWindow())
