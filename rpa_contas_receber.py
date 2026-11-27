@@ -305,12 +305,23 @@ class Parada(Exception):
     pass
 
 
+ESC_SEGURAR = 1.0  # segundos que o ESC precisa ficar apertado para parar o robo
+
+
 def checar_parada():
-    """ESC pressionado a qualquer momento = parar o robo."""
+    """ESC SEGURADO por ESC_SEGURAR segundos = parar o robo."""
     # so 0x8000 (tecla apertada AGORA): o bit 0x0001 ("apertou desde a ultima vez") tambem
     # acende com ESC vindo de outro programa / do acesso remoto e parava o robo a toa (17/11)
-    if win32api.GetAsyncKeyState(win32con.VK_ESCAPE) & 0x8000:
-        raise Parada("ESC apertado")
+    # 27/11/2026: o acesso remoto ainda mandava ESC rapido sozinho e parava o robo no meio
+    # do lote -> agora so para se o ESC continuar apertado por ESC_SEGURAR segundos.
+    if not win32api.GetAsyncKeyState(win32con.VK_ESCAPE) & 0x8000:
+        return
+    fim = time.time() + ESC_SEGURAR
+    while time.time() < fim:
+        time.sleep(0.05)
+        if not win32api.GetAsyncKeyState(win32con.VK_ESCAPE) & 0x8000:
+            return  # soltou antes: ESC rapido/fantasma, ignora
+    raise Parada("ESC segurado")
 
 
 def esperar(seg):
@@ -987,7 +998,7 @@ def main():
         return
 
     print(f"\nVou lancar {len(pendentes)} pedido(s). Em 5 segundos comeco - NAO mexa no mouse/teclado.")
-    print(">>> PARA PARAR NA HORA: aperte ESC (ou leve o mouse ao canto superior esquerdo) <<<")
+    print(">>> PARA PARAR: SEGURE ESC por 1 segundo (ou leve o mouse ao canto superior esquerdo) <<<")
     win32api.GetAsyncKeyState(win32con.VK_ESCAPE)  # zera um ESC antigo
     try:
         esperar(5)
@@ -1003,7 +1014,7 @@ def main():
             arq = lancar(ped, salvar=(modo != "teste"),
                          itens_feitos=itens_feitos if ped["linha"] == linha_retomar else 0)
         except (pyautogui.FailSafeException, Parada) as e:
-            motivo = "ESC apertado" if isinstance(e, Parada) else "mouse no canto superior esquerdo"
+            motivo = "ESC segurado" if isinstance(e, Parada) else "mouse no canto superior esquerdo"
             print(f"\nPARADO pelo usuario ({motivo}). Confira o Fortes: o documento "
                   "ficou aberto sem gravar - cancele ou termine a mao.")
             return
