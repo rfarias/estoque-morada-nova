@@ -145,6 +145,27 @@ def normaliza(nome):
     return re.sub(r"\s+", " ", nome).strip()
 
 
+# Codigos de item que valem mais que a coluna I da planilha (nome normalizado -> codigo).
+# 24/11/2026: a macro punha SOJA = 4, mas 4 e CASCA DE SOJA; SOJA / FARELO DE SOJA e 3.
+CODIGOS_FIXOS = {
+    "SOJA": "3",
+    "FARELO DE SOJA": "3",
+    "CASCA DE SOJA": "4",
+}
+
+
+def codigo_fixo(nome):
+    """Codigo fixo para o nome do produto (ja normalizado), ou None. Alem da tabela acima,
+    reconhece por palavra, para aceitar as variacoes de escrita da planilha:
+      - qualquer nome com POSTURA (POSTURA, FRANGO POSTURA, POSTURA GALINHA...) -> 5850 (25-26/11/2026)
+      - CAPRINO/OVINO (ou OUVINO, singular ou plural) + ENGORDA -> 3956 (26/11/2026)"""
+    palavras = set(re.findall(r"[A-Z0-9]+", nome))
+    if "POSTURA" in palavras:
+        return "5850"
+    if "ENGORDA" in palavras and any(p.startswith(("CAPRIN", "OVIN", "OUVIN")) for p in palavras):
+        return "3956"
+    return CODIGOS_FIXOS.get(nome)
+
 RE_TITULO = re.compile(r"^SAIDA DE (.+?)\s*\(", re.I)
 RE_CABEC = re.compile(r"^(.*?) - (\d+) - (\d{2}/\d{2}/\d{2,4}) - (.*)$")
 RE_ITEM = re.compile(r"^([\d.,]+) (SACOS?|KG) DE (.+?) A R\$ ([\d.,]+)$", re.I)
@@ -183,6 +204,7 @@ def ler_pedidos():
         m = RE_TITULO.match(txt(linha[0]))
         if m and txt(linha[8]):
             produtos[normaliza(m.group(1))] = txt(linha[8])
+    # codigo_fixo() vale mais que a coluna I (planilhas antigas vinham com SOJA = 4)
 
     # 2) pedidos (coluna J)
     pedidos, problemas = [], []
@@ -209,7 +231,7 @@ def ler_pedidos():
             if not mi:
                 continue
             qtd, un, prod, preco = mi.groups()
-            cod_item = produtos.get(normaliza(prod))
+            cod_item = codigo_fixo(normaliza(prod)) or produtos.get(normaliza(prod))
             if not cod_item:
                 erro = f"Produto sem codigo na planilha: {prod}"
             itens.append({
@@ -866,6 +888,20 @@ def abrir_e_preencher_cabecalho(ped):
     esperar(0.5)
 
 
+def clicar_aba(nome):
+    """Clica numa aba do painel de baixo. Com OBS comprida o cabecalho fica rolado e o 1o clique
+    so faz o Fortes desrolar: o painel de baixo desce (23/11: +16 px) e a aba nao troca.
+    Por isso procura o painel de novo depois do clique e, se ele andou, clica na posicao nova."""
+    for _ in range(3):
+        antes = P[nome]
+        clicar(nome, PAUSA_TELA / 2)
+        ajustar_painel()
+        if P[nome] == antes:
+            return
+        acao(f"painel de baixo andou depois do clique em {nome}: clico de novo")
+    raise TelaErrada(f"O painel de baixo nao parou de mudar de lugar ao clicar em {nome}.")
+
+
 def lancar(ped, salvar=True, itens_feitos=0):
     """itens_feitos > 0: retoma um documento que ja esta aberto, pulando o cabecalho e esses itens."""
     if itens_feitos:
@@ -877,7 +913,7 @@ def lancar(ped, salvar=True, itens_feitos=0):
     ajustar_painel()
 
     # Itens
-    clicar("aba_itens", PAUSA_TELA / 2)
+    clicar_aba("aba_itens")
     for it in ped["itens"][itens_feitos:]:
         abrir_subform()
         if MODO_TECLADO:
@@ -892,7 +928,7 @@ def lancar(ped, salvar=True, itens_feitos=0):
         fechar_subform(recalcular=True)
 
     # Vencimento
-    clicar("aba_venc", PAUSA_TELA / 2)
+    clicar_aba("aba_venc")
     abrir_subform()
     preencher("venc_data", data_digitos(vencimento(ped["emissao"])))
     preencher("venc_valor", br(ped["total"]))
