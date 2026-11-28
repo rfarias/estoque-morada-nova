@@ -837,7 +837,9 @@ Private Function CriarMapaMercadorias() As Object
     mapa.Add "RACAO BALANCEADA", "0000000015"
 
     ' Confirmados manualmente pelo usuario (2026-09-18, segunda rodada):
-    mapa.Add "SOJA", "0000000004"          ' = CASCA DE SOJA
+    mapa.Add "SOJA", "0000000003"          ' = FARELO DE SOJA TRITURADA (corrigido 24/11/2026: 4 e CASCA DE SOJA)
+    mapa.Add "FARELO DE SOJA", "0000000003"
+    mapa.Add "CASCA DE SOJA", "0000000004"
     mapa.Add "SORGO", "0000000022"         ' = SORGO TRITURADO - padrao e triturado
     mapa.Add "CAROCO", "0000000012"        ' = CAROCO DE ALGODAO
     mapa.Add "OLEO", "0000000002"          ' = OLEO DE ALGODAO BRUTO
@@ -875,12 +877,28 @@ Private Function CriarMapaMercadorias() As Object
     ' mapa.Add "TERMINACAO", ""
     ' mapa.Add "SAL 35", ""
     ' mapa.Add "PRE PARTO", ""
-    ' mapa.Add "POSTURA", ""
-    ' mapa.Add "FRANGO POSTURA", ""
+    mapa.Add "POSTURA", "0000005850"          ' = FRANGO POSTURA (informado pelo usuario em 26/11/2026)
+    mapa.Add "FRANGO POSTURA", "0000005850"   ' informado pelo usuario em 25/11/2026
+    mapa.Add "POSTURA GALINHA", "0000005850"  ' = FRANGO POSTURA (26/11/2026)
+    mapa.Add "GALINHA POSTURA", "0000005850"
+    ' Racao de caprinos e ovinos - engorda (informado pelo usuario em 26/11/2026).
+    ' O titulo pode vir escrito de varios jeitos; os mais provaveis:
+    mapa.Add "CAPRINO E OVINO ENGORDA", "0000003956"
+    mapa.Add "CAPRINOS E OVINOS ENGORDA", "0000003956"
+    mapa.Add "CAPRINO OVINO ENGORDA", "0000003956"
+    mapa.Add "CAPRINOS OVINOS ENGORDA", "0000003956"
+    mapa.Add "OVINO E CAPRINO ENGORDA", "0000003956"
+    mapa.Add "OVINOS E CAPRINOS ENGORDA", "0000003956"
+    mapa.Add "CAPRINO E OUVINO ENGORDA", "0000003956"
+    mapa.Add "CAPRINOS E OUVINOS ENGORDA", "0000003956"
+    mapa.Add "CAPRINO ENGORDA", "0000003956"
+    mapa.Add "OVINO ENGORDA", "0000003956"
 
-    ' AMBIGUOS no Cadastro de Itens (mais de um item com as mesmas palavras) -
-    ' escolha o codigo certo e descomente:
-    ' mapa.Add "DDGS", ""      ' candidatos: 0000000015, 0000000471, 0000000488 (racoes que citam DDGS na descricao)
+    ' DDG / DDGS (informado pelo usuario em 28/11/2026: DDG = codigo 6173).
+    ' Fixado aqui para nao cair nas racoes que citam DDGS na descricao
+    ' (0000000015, 0000000471, 0000000488).
+    mapa.Add "DDG", "0000006173"
+    mapa.Add "DDGS", "0000006173"
 
     Set CriarMapaMercadorias = mapa
 End Function
