@@ -29,6 +29,7 @@ import pyautogui
 import pyperclip
 import win32api
 import win32com.client
+import win32console
 import win32con
 import win32gui
 import win32process
@@ -375,13 +376,34 @@ def janela_passageira(h):
     return (r - l) * (b - t) < 600 * 300
 
 
+# cmd/PowerShell, Windows Terminal e Git Bash (mintty - onde o Claude Code roda)
+CLASSES_TERMINAL = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty")
+
+
+def eh_terminal(h):
+    """Janela do terminal (cmd, PowerShell ou Windows Terminal) onde o robo esta rodando."""
+    try:
+        if h == win32console.GetConsoleWindow():
+            return True
+        return win32gui.GetClassName(h) in CLASSES_TERMINAL
+    except Exception:
+        return False
+
+
 def tirar_autosky_da_frente():
     """A lista de aplicativos do acesso remoto (Auto.Sky Platform) as vezes pula na frente
-    do Fortes (18/11): minimiza ela e devolve o foco ao Fortes. True se fez isso."""
+    do Fortes (18/11), e o terminal tambem (28/11): minimiza a janela e devolve o foco ao
+    Fortes. True se fez isso."""
     h = win32gui.GetForegroundWindow()
-    if "Auto.Sky" not in win32gui.GetWindowText(h) or not FORTES_HWND:
+    if not FORTES_HWND or not h or h == FORTES_HWND:
         return False
-    print("[Auto.Sky na frente -> minimizei] ", end="", flush=True)
+    if "Auto.Sky" in win32gui.GetWindowText(h):
+        quem = "Auto.Sky"
+    elif eh_terminal(h):
+        quem = "terminal"
+    else:
+        return False
+    print(f"[{quem} na frente -> minimizei] ", end="", flush=True)
     win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
     time.sleep(1.0)
     try:
@@ -390,6 +412,20 @@ def tirar_autosky_da_frente():
         pass
     time.sleep(1.0)
     return True
+
+
+def _antes_de_mandar(func):
+    """Antes de QUALQUER tecla/clique, tira terminal/Auto.Sky da frente. Ex.: o cmd do
+    monitoramento combinado que abre sozinho as 12h - sem isso a tecla ia para ele
+    (um Ctrl+C do ler_campo mataria o monitor)."""
+    def envolvida(*a, **k):
+        tirar_autosky_da_frente()
+        return func(*a, **k)
+    return envolvida
+
+
+for _nome in ("press", "hotkey", "typewrite", "write", "click"):
+    setattr(pyautogui, _nome, _antes_de_mandar(getattr(pyautogui, _nome)))
 
 
 def fortes_ok():
