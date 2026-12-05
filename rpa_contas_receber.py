@@ -71,12 +71,14 @@ PAINEL_BASE = {
     "ok_baixo": (1767, 531),
     # Formulario do item
     "item_codigo": (55, 553),
-    "item_sta": (32, 705),
-    "item_stb": (244, 705),
-    "item_cfop": (40, 661),
-    "item_unidade": (38, 793),
-    "item_qtd": (302, 793),
-    "item_valor": (393, 793),
+    # Fortes 5.80 (dez/2026): o formulario do item desceu 48 px abaixo do codigo
+    # (era STA/STB 705, CFOP 661, Unidade/Qtd/Valor 793 no 5.51)
+    "item_sta": (32, 753),
+    "item_stb": (244, 753),
+    "item_cfop": (40, 709),
+    "item_unidade": (38, 841),
+    "item_qtd": (302, 841),
+    "item_valor": (393, 841),
     # Formulario do vencimento
     "venc_data": (50, 553),
     "venc_valor": (135, 553),
