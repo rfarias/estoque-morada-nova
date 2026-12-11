@@ -677,6 +677,19 @@ def achar_janela(trecho_titulo):
     return achadas[0] if achadas else None
 
 
+JANELAS_QUE_TRAVAM = ("Opção de Filtro",)  # janelas do Fortes que, abertas (mesmo escondidas), travam a lista
+
+
+def janela_travando():
+    """Nome da janela do Fortes que esta aberta e trava a lista (ex.: 'Opção de Filtro', que em
+    11/12/2026 ficou escondida atras do Fortes e o Novo nao respondia), ou None."""
+    for trecho in JANELAS_QUE_TRAVAM:
+        h = achar_janela(trecho)
+        if h:
+            return win32gui.GetWindowText(h).replace("(Remoto)", "").strip()
+    return None
+
+
 def responder_nao(motivo, espera_max=4.0, desistir=None):
     """Confirmacao do Fortes (recalcular tributos retidos? / gerar nota fiscal?) -> clica em Nao.
     O botao Nao fica a (+230, +92) do canto da janela 'Confirmação' (383 x 125).
@@ -933,6 +946,10 @@ def abrir_e_preencher_cabecalho(ped):
     # Novo documento: precisa estar na LISTA de Contas a Receber - Documentos
     if em_inclusao():
         raise TelaErrada("Ja existe um documento aberto no Fortes. Grave ou cancele e rode de novo.")
+    trava = janela_travando()
+    if trava:
+        raise TelaErrada(f"A janela '{trava}' do Fortes esta aberta (pode estar escondida atras da "
+                         "tela principal) e trava a lista. Feche/cancele essa janela e rode de novo.")
     clicar("novo_documento", PAUSA_TELA)
     for _ in range(40):  # espera ate +8 s o documento abrir
         if em_inclusao():
@@ -1096,6 +1113,11 @@ def main():
         DIAGNOSTICO = True
     if not pendentes:
         print("Nada a lancar.")
+        return
+    trava = janela_travando()
+    if trava:
+        print(f"PAREI ANTES DE COMECAR: a janela '{trava}' do Fortes esta aberta (pode estar escondida "
+              "atras da tela principal) e trava a lista. Feche/cancele essa janela e rode de novo.")
         return
 
     print(f"\nVou lancar {len(pendentes)} pedido(s). Em 5 segundos comeco - NAO mexa no mouse/teclado.")
