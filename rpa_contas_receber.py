@@ -111,17 +111,44 @@ REF_MSG_NAO_CADASTRADO = os.path.join(PASTA, "ref_msg_nao_cadastrado.png")  # te
 CFOP_NAO_CADASTRADO = "6949"  # quando o Fortes diz 'Não cadastrado.' no CFOP -> Ok e digita este CFOP
 
 
+def achar_imagem_tolerante(arquivo, regiao, tol_media=6, tol_max=60):
+    """Procura a imagem na regiao da tela aceitando pequena variacao de cor (o acesso remoto
+    as vezes muda as cores em ate ~30 niveis - 11/12/2026). Devolve o y (topo) na tela ou None."""
+    import numpy as np
+    from PIL import Image
+    ref = np.asarray(Image.open(arquivo).convert("RGB"), dtype=np.int16)
+    tela = np.asarray(pyautogui.screenshot(region=regiao).convert("RGB"), dtype=np.int16)
+    h, w, _ = ref.shape
+    H, W, _ = tela.shape
+    if H < h or W < w:
+        return None
+    # pre-filtro: alguns pixels-ancora precisam bater (rapido, vetorizado)
+    cand = np.ones((H - h + 1, W - w + 1), dtype=bool)
+    for ay, ax in ((0, 0), (h // 2, w // 4), (h // 2, w // 2), (h - 1, w - 1), (h // 2, 3 * w // 4)):
+        janela = tela[ay:ay + H - h + 1, ax:ax + W - w + 1]
+        cand &= (np.abs(janela - ref[ay, ax]).max(axis=2) <= tol_max)
+    melhor = None
+    for y, x in np.argwhere(cand):
+        diff = np.abs(tela[y:y + h, x:x + w] - ref)
+        media = diff.mean()
+        if media <= tol_media and diff.max() <= tol_max and (melhor is None or media < melhor[0]):
+            melhor = (media, y)
+    return None if melhor is None else regiao[1] + int(melhor[1])
+
+
 def ajustar_painel():
     """Procura as abas do painel de baixo na tela e acerta as posicoes."""
     global REGIAO_OK_BAIXO
-    import pyscreeze
-    try:
-        achou = pyscreeze.locateOnScreen(REF_ABAS, region=(0, 300, 700, min(600, ALTURA - 300)))
-    except pyscreeze.ImageNotFoundException:
-        achou = None
-    if achou is None:
+    regiao = (0, 300, 700, min(600, ALTURA - 300))
+    topo = None
+    for _ in range(3):  # o Fortes pode estar redesenhando: tenta de novo
+        topo = achar_imagem_tolerante(REF_ABAS, regiao)
+        if topo is not None:
+            break
+        esperar(0.5)
+    if topo is None:
         raise TelaErrada("Nao encontrei as abas Itens / Venc. Diversos na tela.")
-    dy = achou.top - REF_ABAS_TOPO
+    dy = topo - REF_ABAS_TOPO
     for nome, (x, y) in PAINEL_BASE.items():
         P[nome] = (x, y + dy)
     REGIAO_OK_BAIXO = (1733 + DX, 525 + dy, 16, 14)
