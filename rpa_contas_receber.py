@@ -181,17 +181,28 @@ CODIGOS_FIXOS = {
     "SOJA": "3",
     "FARELO DE SOJA": "3",
     "CASCA DE SOJA": "4",
+    "SUINO REPRODUCAO": "5213",  # 18/12/2026, informado pelo usuario
+    # 21/12/2026: a planilha de 18/12 veio com "CRESCIMENTO" sem codigo; o usuario disse que e
+    # SUINO CRESCIMENTO, que sempre entrou como 1798 nos lancamentos anteriores
+    "CRESCIMENTO": "1798",
+    "SUINO CRESCIMENTO": "1798",
 }
+
+# Grafias do BOVIGOLD (cadastro 594) que ja apareceram na planilha (18/12/2026: "BOVILGODE").
+PALAVRAS_BOVIGOLD = {"BOVIGOLD", "BOVIGOLDE", "BOVILGODE", "BOVILGOLD", "BOVILGOLDE", "BOVIGODE"}
 
 
 def codigo_fixo(nome):
     """Codigo fixo para o nome do produto (ja normalizado), ou None. Alem da tabela acima,
     reconhece por palavra, para aceitar as variacoes de escrita da planilha:
       - qualquer nome com POSTURA (POSTURA, FRANGO POSTURA, POSTURA GALINHA...) -> 5850 (25-26/11/2026)
-      - CAPRINO/OVINO (ou OUVINO, singular ou plural) + ENGORDA -> 3956 (26/11/2026)"""
+      - CAPRINO/OVINO (ou OUVINO, singular ou plural) + ENGORDA -> 3956 (26/11/2026)
+      - BOVIGOLD e erros de escrita (BOVIGOLDE, BOVILGODE...) -> 594 (18/12/2026)"""
     palavras = set(re.findall(r"[A-Z0-9]+", nome))
     if "POSTURA" in palavras:
         return "5850"
+    if PALAVRAS_BOVIGOLD & palavras:
+        return "594"
     if "ENGORDA" in palavras and any(p.startswith(("CAPRIN", "OVIN", "OUVIN")) for p in palavras):
         return "3956"
     return CODIGOS_FIXOS.get(nome)
@@ -307,7 +318,9 @@ FORTES_PID = None
 FORTES_HWND = None  # janela principal do Fortes (pode estar sem titulo)
 
 
-def ativar_fortes():
+def ativar_fortes(parar_se_falhar=True):
+    """Acha a janela do Fortes (de novo - depois de reconectar o acesso remoto ela muda),
+    maximiza e traz para a frente. parar_se_falhar=False: devolve True/False em vez de sair."""
     alvo = []
     win32gui.EnumWindows(lambda h, _: alvo.append(h) if "Fortes AG" in win32gui.GetWindowText(h)
                          and win32gui.IsWindowVisible(h) else None, None)
@@ -325,11 +338,15 @@ def ativar_fortes():
                 alvo.append(h)
         win32gui.EnumWindows(sem_titulo_grande, None)
     if not alvo:
+        if not parar_se_falhar:
+            return False
         raise SystemExit("Janela do Fortes AG nao encontrada. Abra o Fortes pelo acesso remoto.")
     h = alvo[0]
     global FORTES_PID, FORTES_HWND
     FORTES_HWND = h
     FORTES_PID = pid_da_janela(h)
+    if win32gui.IsIconic(h):
+        win32gui.ShowWindow(h, win32con.SW_RESTORE)
     win32gui.ShowWindow(h, win32con.SW_MAXIMIZE)
     # ATENCAO: nao apertar Alt aqui - no Fortes o Alt abre o menu principal.
     if not fortes_na_frente():
@@ -349,8 +366,11 @@ def ativar_fortes():
             pyautogui.click(x, y)
             time.sleep(1.0)
     if not fortes_na_frente():
+        if not parar_se_falhar:
+            return False
         raise SystemExit("Nao consegui trazer o Fortes para a frente. Clique na janela do Fortes, "
                          "minimize o terminal e rode de novo.")
+    return True
 
 
 class Parada(Exception):
@@ -419,27 +439,76 @@ def eh_terminal(h):
         return False
 
 
+INTERRUPCOES = []  # uma entrada (hora, janela) cada vez que outra janela pulou na frente do Fortes
+
+
+# Mensagens do proprio Fortes que o robo sabe responder: essas NAO sao minimizadas.
+TITULOS_DO_FORTES = ("Informação", "Confirmação", "Atenção")
+CLASSES_SEM_MINIMIZAR = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW")
+_REATIVANDO = False
+
+
 def tirar_autosky_da_frente():
-    """A lista de aplicativos do acesso remoto (Auto.Sky Platform) as vezes pula na frente
-    do Fortes (18/11), e o terminal tambem (28/11): minimiza a janela e devolve o foco ao
-    Fortes. True se fez isso."""
-    h = win32gui.GetForegroundWindow()
-    if not FORTES_HWND or not h or h == FORTES_HWND:
+    """Regra do usuario (21/12/2026): QUALQUER janela que fique na frente do Fortes e
+    minimizada, e o Fortes e procurado de novo e trazido para a frente. Antes so valia para
+    Auto.Sky (18/11) e terminal (28/11); em 21/12 a janela 'RemoteApp' do acesso remoto parou
+    o lote. Nao mexe nas mensagens do Fortes (Informação/Confirmação/Atenção), nas dicas
+    passageiras dele, nem nas outras janelas do Fortes com titulo (ex.: 'Opção de Filtro').
+    True se tirou alguma janela da frente."""
+    global _REATIVANDO
+    if _REATIVANDO or not FORTES_HWND:
         return False
-    if "Auto.Sky" in win32gui.GetWindowText(h):
+    h = win32gui.GetForegroundWindow()
+    if not h or h == FORTES_HWND:
+        return False  # h == 0: troca de foco em andamento, nao e janela na frente
+    titulo = win32gui.GetWindowText(h)
+    if h and "Fortes AG" in titulo:
+        return False
+    if h and janela_passageira(h):
+        return False
+    try:
+        classe = win32gui.GetClassName(h) if h else ""
+    except Exception:
+        classe = ""
+    mesmo_processo = bool(h) and FORTES_PID and pid_da_janela(h) == FORTES_PID
+    if mesmo_processo:
+        # janela do Fortes / do acesso remoto: so a 'RemoteApp' (aviso do acesso remoto) sai
+        if "RemoteApp" not in titulo:
+            return False
+        quem = titulo.strip() or "RemoteApp"
+    elif "Auto.Sky" in titulo:
         quem = "Auto.Sky"
-    elif eh_terminal(h):
+    elif h and eh_terminal(h):
         quem = "terminal"
     else:
-        return False
+        quem = f"janela '{titulo.strip() or classe or 'sem nome'}'"
+    INTERRUPCOES.append((f"{dt.datetime.now():%H:%M:%S}", quem))
     print(f"[{quem} na frente -> minimizei] ", end="", flush=True)
-    win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+    if h and classe not in CLASSES_SEM_MINIMIZAR:
+        try:
+            win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+        except Exception:
+            pass
     time.sleep(1.0)
     try:
         win32gui.SetForegroundWindow(FORTES_HWND)
     except Exception:
         pass
     time.sleep(1.0)
+    if not fortes_na_frente():
+        # o Fortes sumiu ou mudou de janela (ex.: reconectou o acesso remoto): procura de novo
+        print("[procurando o Fortes de novo] ", end="", flush=True)
+        _REATIVANDO = True
+        try:
+            for _ in range(3):
+                try:
+                    if ativar_fortes(parar_se_falhar=False):
+                        break
+                except Exception:
+                    pass
+                time.sleep(2.0)
+        finally:
+            _REATIVANDO = False
     return True
 
 
@@ -633,13 +702,36 @@ def data_digitos(d):
 
 
 def colar(nome, texto):
-    pyperclip.copy(texto)
-    clicar(nome, 0.3)
-    acao("ctrl+a, ctrl+v (cola a coluna J)")
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
-    conferir_janela("colar a OBS")
-    time.sleep(PAUSA)
+    """Cola o texto no campo. Se outra janela pulou na frente durante a colagem, o cursor sai do
+    campo e o Ctrl+V se perde (15/12/2026, pedido 52306 gravado sem OBS): clica e cola de novo."""
+    for _ in range(3):
+        antes = len(INTERRUPCOES)
+        pyperclip.copy(texto)
+        clicar(nome, 0.3)
+        acao("ctrl+a, ctrl+v (cola a coluna J)")
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.hotkey("ctrl", "v")
+        conferir_janela("colar a OBS")
+        time.sleep(PAUSA)
+        conferir_janela("colar a OBS")  # pega tambem a janela que abriu logo depois do Ctrl+V
+        if len(INTERRUPCOES) == antes:
+            return
+        acao("outra janela interrompeu a colagem: colo de novo")
+    raise TelaErrada("Outra janela interrompeu a colagem da OBS 3 vezes seguidas.")
+
+
+OBS_REGIAO = (45, 425, 440, 485)  # miolo da caixa OBS no print (sem o titulo "OBS:" e sem as abas)
+OBS_MINIMO = 200  # pixels escuros: nos 1900 prints ate 15/12/2026, OBS vazia = 0 e preenchida >= 847
+
+
+def obs_preenchida(arq):
+    """Olha no print do documento pronto se ha texto escrito na caixa OBS."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(arq) as im:
+        escuro = np.asarray(im.convert("L").crop(OBS_REGIAO)) < 110
+    escuro = escuro[escuro.mean(axis=1) < 0.6]  # tira as linhas da borda da caixa
+    return int(escuro.sum()) >= OBS_MINIMO
 
 
 def print_tela(ped):
@@ -1021,6 +1113,10 @@ def lancar(ped, salvar=True, itens_feitos=0):
     fechar_subform()
 
     arq = print_tela(ped)
+    if not obs_preenchida(arq):
+        raise TelaErrada(f"A OBS (descricao) do pedido {ped['pedido']} ficou VAZIA. NAO gravei: o documento "
+                         "ficou aberto no Fortes. Cole a coluna J na OBS e rode 'gravar "
+                         f"{ped['linha']}', ou cancele o documento e rode de novo.")
     if salvar:
         gravar_documento()
     return arq
@@ -1062,6 +1158,48 @@ def mostrar(pedidos, problemas):
         print("\n=== NAO SERAO LANCADOS (corrija na planilha) ===")
         for linha, ped, msg in problemas:
             print(f"  linha {linha} | pedido {ped} | {msg}")
+
+
+def lancar_todos(ws, pendentes, modo, linha_retomar, itens_feitos, interrompidos):
+    """Lanca os pedidos em ordem; anota em interrompidos os que tiveram outra janela na frente."""
+    for n, ped in enumerate(pendentes, 1):
+        antes = len(INTERRUPCOES)
+        print(f"[{n}/{len(pendentes)}] Linha {ped['linha']} pedido {ped['pedido']} - {ped['nome']} - "
+              f"R$ {br(ped['total'])} ... ", end="", flush=True)
+        try:
+            arq = lancar(ped, salvar=(modo != "teste"),
+                         itens_feitos=itens_feitos if ped["linha"] == linha_retomar else 0)
+        except (pyautogui.FailSafeException, Parada) as e:
+            motivo = "ESC segurado" if isinstance(e, Parada) else f"mouse num canto da tela ({pyautogui.position().x}, {pyautogui.position().y}) - os 4 cantos param o robo"
+            print(f"\nPARADO pelo usuario ({motivo}). Confira o Fortes: o documento "
+                  "ficou aberto sem gravar - cancele ou termine a mao.")
+            return
+        except TelaErrada as e:
+            print(f"\nPAREI: {e}")
+            print("Ultimas acoes: " + " | ".join(ULTIMAS_ACOES[-6:]))
+            os.makedirs(PASTA_PRINTS, exist_ok=True)
+            arq = os.path.join(PASTA_PRINTS, f"erro_{dt.datetime.now():%Y%m%d_%H%M%S}.png")
+            pyautogui.screenshot(arq)
+            print("Print do erro:", arq)
+            return
+        finally:
+            if len(INTERRUPCOES) > antes:
+                interrompidos.append((ped, INTERRUPCOES[antes:]))
+        if modo == "teste":
+            print(f"preenchido. NAO gravei.\nPrint: {arq}")
+            return
+        apagar_j(ws, ped["linha"])
+        print("ok")
+    print("\nConcluido.")
+
+
+def mostrar_interrompidos(interrompidos):
+    if not interrompidos:
+        return
+    print(f"\n=== ATENCAO: {len(interrompidos)} PEDIDO(S) COM INTERRUPCAO - confira no Fortes ===")
+    for ped, vezes in interrompidos:
+        print(f"  linha {ped['linha']} | pedido {ped['pedido']} | {ped['nome']} | R$ {br(ped['total'])} | "
+              + ", ".join(f"{quem} as {hora}" for hora, quem in vezes))
 
 
 def main():
@@ -1121,7 +1259,7 @@ def main():
         return
 
     print(f"\nVou lancar {len(pendentes)} pedido(s). Em 5 segundos comeco - NAO mexa no mouse/teclado.")
-    print(">>> PARA PARAR: SEGURE ESC por 1 segundo (ou leve o mouse ao canto superior esquerdo) <<<")
+    print(">>> PARA PARAR: SEGURE ESC por 1 segundo (ou leve o mouse a um canto da tela) <<<")
     win32api.GetAsyncKeyState(win32con.VK_ESCAPE)  # zera um ESC antigo
     try:
         esperar(5)
@@ -1130,31 +1268,11 @@ def main():
         return
     ativar_fortes()
 
-    for n, ped in enumerate(pendentes, 1):
-        print(f"[{n}/{len(pendentes)}] Linha {ped['linha']} pedido {ped['pedido']} - {ped['nome']} - "
-              f"R$ {br(ped['total'])} ... ", end="", flush=True)
-        try:
-            arq = lancar(ped, salvar=(modo != "teste"),
-                         itens_feitos=itens_feitos if ped["linha"] == linha_retomar else 0)
-        except (pyautogui.FailSafeException, Parada) as e:
-            motivo = "ESC segurado" if isinstance(e, Parada) else "mouse no canto superior esquerdo"
-            print(f"\nPARADO pelo usuario ({motivo}). Confira o Fortes: o documento "
-                  "ficou aberto sem gravar - cancele ou termine a mao.")
-            return
-        except TelaErrada as e:
-            print(f"\nPAREI: {e}")
-            print("Ultimas acoes: " + " | ".join(ULTIMAS_ACOES[-6:]))
-            os.makedirs(PASTA_PRINTS, exist_ok=True)
-            arq = os.path.join(PASTA_PRINTS, f"erro_{dt.datetime.now():%Y%m%d_%H%M%S}.png")
-            pyautogui.screenshot(arq)
-            print("Print do erro:", arq)
-            return
-        if modo == "teste":
-            print(f"preenchido. NAO gravei.\nPrint: {arq}")
-            return
-        apagar_j(ws, ped["linha"])
-        print("ok")
-    print("\nConcluido.")
+    interrompidos = []
+    try:
+        lancar_todos(ws, pendentes, modo, linha_retomar, itens_feitos, interrompidos)
+    finally:
+        mostrar_interrompidos(interrompidos)
 
 
 if __name__ == "__main__":
