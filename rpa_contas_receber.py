@@ -51,8 +51,10 @@ P = {
     # Botao Novo (F2) da lista (mesma posicao do Ok (F9) quando o documento esta aberto)
     "novo_documento": (1862, 132),
     # Cabecalho do documento
-    "estabelecimento": (31, 178),
-    "cliente": (297, 178),
+    # Fortes 5.83 (29/12/2026): entrou o campo "Código" antes do Estabelecimento
+    # (era estabelecimento x=31, cliente x=297 no 5.80)
+    "estabelecimento": (123, 178),
+    "cliente": (389, 178),
     "centro": (55, 223),
     "receita": (313, 222),
     "emissao": (50, 265),
@@ -70,15 +72,16 @@ PAINEL_BASE = {
     "novo_baixo": (1767, 531),
     "ok_baixo": (1767, 531),
     # Formulario do item
-    "item_codigo": (55, 553),
+    # Fortes 5.83 (29/12/2026): entrou a aba "Produto" e o formulario do item desceu 24 px
+    "item_codigo": (55, 577),
     # Fortes 5.80 (dez/2026): o formulario do item desceu 48 px abaixo do codigo
     # (era STA/STB 705, CFOP 661, Unidade/Qtd/Valor 793 no 5.51)
-    "item_sta": (32, 753),
-    "item_stb": (244, 753),
-    "item_cfop": (40, 709),
-    "item_unidade": (38, 841),
-    "item_qtd": (302, 841),
-    "item_valor": (393, 841),
+    "item_sta": (32, 777),
+    "item_stb": (244, 777),
+    "item_cfop": (40, 733),
+    "item_unidade": (38, 865),
+    "item_qtd": (302, 865),
+    "item_valor": (393, 865),
     # Formulario do vencimento
     "venc_data": (50, 553),
     "venc_valor": (135, 553),
