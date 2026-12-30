@@ -42,9 +42,11 @@ DIAS_VENCIMENTO = None      # None = mesmo dia do mes seguinte a emissao; ou um 
 AGENTE_COBRADOR = "1"       # 0001 CICRAC
 TIPO_DOCUMENTO = "6"        # 006 Nota Promissoria
 
-PAUSA = 0.5                 # pausa entre acoes (s) - aumente se o acesso remoto estiver lento
-PAUSA_LOOKUP = 1.5          # espera apos digitar um codigo (cliente, item...) para o Fortes buscar
-PAUSA_TELA = 2.5            # espera para abrir/salvar formularios
+# 29/12/2026: esperas encurtadas a pedido do usuario (antes 0.5 / 1.5 / 2.5; ~67 s por pedido).
+# Se o Fortes comecar a se perder, volte a esses valores. A digitacao NAO foi acelerada.
+PAUSA = 0.35                # pausa entre acoes (s) - aumente se o acesso remoto estiver lento
+PAUSA_LOOKUP = 1.0          # espera apos digitar um codigo (cliente, item...) para o Fortes buscar
+PAUSA_TELA = 1.5            # espera para abrir/salvar formularios
 
 # Coordenadas (tela 1920x1080, Fortes maximizado) - tiradas dos prints
 P = {
@@ -361,7 +363,7 @@ def ativar_fortes(parar_se_falhar=True):
     if not fortes_na_frente():
         # minimiza a janela que esta na frente (ex.: terminal) e clica na barra de titulo do Fortes
         frente = win32gui.GetForegroundWindow()
-        if frente and frente != h:
+        if frente and frente != h and pode_minimizar(frente):
             win32gui.ShowWindow(frente, win32con.SW_MINIMIZE)
             time.sleep(1.0)
         x, y = LARGURA // 2, 19  # barra de titulo "CARNEIRO IND E COM LTDA"
@@ -447,7 +449,23 @@ INTERRUPCOES = []  # uma entrada (hora, janela) cada vez que outra janela pulou 
 
 # Mensagens do proprio Fortes que o robo sabe responder: essas NAO sao minimizadas.
 TITULOS_DO_FORTES = ("Informação", "Confirmação", "Atenção")
-CLASSES_SEM_MINIMIZAR = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW")
+# Partes do proprio Windows: so traz o Fortes de volta, NUNCA minimiza. Em 29/12/2026 o robo minimizou
+# a TaskListThumbnailWnd (miniaturas da barra de tarefas) e ela ficou assim: clicar num programa com
+# varias janelas na barra nao mostrava mais nada. CoreWindow = Pesquisar, menu Iniciar, notificacoes.
+CLASSES_SEM_MINIMIZAR = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW",
+                         "TaskListThumbnailWnd", "TaskListOverlayWnd", "NotifyIconOverflowWindow",
+                         "MultitaskingViewFrame", "ForegroundStaging", "XamlExplorerHostIslandWindow",
+                         "Windows.UI.Core.CoreWindow")
+
+
+def pode_minimizar(h):
+    """False para as partes do Windows (barra de tarefas, miniaturas, Pesquisar...)."""
+    try:
+        return win32gui.GetClassName(h) not in CLASSES_SEM_MINIMIZAR
+    except Exception:
+        return False
+
+
 _REATIVANDO = False
 
 
@@ -486,8 +504,9 @@ def tirar_autosky_da_frente():
     else:
         quem = f"janela '{titulo.strip() or classe or 'sem nome'}'"
     INTERRUPCOES.append((f"{dt.datetime.now():%H:%M:%S}", quem))
-    print(f"[{quem} na frente -> minimizei] ", end="", flush=True)
-    if h and classe not in CLASSES_SEM_MINIMIZAR:
+    minimizar = pode_minimizar(h)
+    print(f"[{quem} na frente -> {'minimizei' if minimizar else 'voltei ao Fortes'}] ", end="", flush=True)
+    if minimizar:
         try:
             win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
         except Exception:
@@ -763,6 +782,7 @@ def abrir_subform():
         esperar(0.2)
     if not subform_aberto():
         raise TelaErrada("Cliquei em Novo no painel de baixo mas o formulario nao abriu.")
+    esperar(0.3)  # o botao fica verde um pouco antes de os campos aceitarem clique
 
 
 def achar_janela(trecho_titulo):
@@ -919,7 +939,7 @@ def tratar_st_em_branco():
             checar_parada()
             acao("clique em item_unidade (confere STA/STB)")
             pyautogui.click(*P["item_unidade"])
-        tit = aguardar_mensagem(4.0)  # acesso remoto lento: o aviso pode demorar 2-3 s
+        tit = aguardar_mensagem(3.2)  # acesso remoto lento: o aviso pode demorar 2-3 s
         if tit is None:
             return
         campo = campo_st_da_mensagem() if "Atenção" in tit else None
@@ -1053,6 +1073,8 @@ def abrir_e_preencher_cabecalho(ped):
     if not em_inclusao():
         raise TelaErrada("Cliquei em Novo mas o documento nao abriu. Deixe o Fortes maximizado "
                          "na tela 'Contas a Receber - Documentos' (lista).")
+
+    esperar(0.3)  # o botao fica verde um pouco antes de os campos aceitarem clique
 
     # Cabecalho
     preencher("estabelecimento", ESTABELECIMENTO, espera=PAUSA_LOOKUP)
